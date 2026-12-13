@@ -33,13 +33,15 @@ tests/
   t3_leafspine/          test_fabric.py (health), test_failover.py (measurements)
   t4_scheduler/          test_scheduler.py
 results/                 run-<timestamp>.json with every measurement (git-ignored)
+plot_results.py          charts from a results file (docs/ holds the ones in this README)
+watch_t4.sh              live view of the T4 lab: each user's path, capacities, limits
 ```
 
 ## Requirements
 
 - Docker (Docker Desktop on macOS). containerlab is not installed: it runs from the
   `ghcr.io/srl-labs/clab` image.
-- Python 3.9+ with `pip install -r requirements.txt` (only pytest).
+- Python 3.9+ with `pip install -r requirements.txt` (pytest, plus matplotlib for the charts).
 - About 4 GB of free memory for the leaf-spine lab (three SR Linux nodes). The two-path lab
   needs very little.
 
@@ -53,6 +55,10 @@ pytest -m experiment                     # T4 only
 pytest --keep-lab                        # leave the labs running afterwards
 pytest --repeats 5                       # more repetitions per failure measurement
 ```
+
+Charts: `python3 plot_results.py` draws the newest `results/run-*.json` into `results/*.png`
+(needs matplotlib; it plots whatever the run contains). The charts below were made with
+`python3 plot_results.py results/<full-run>.json --out docs`.
 
 A lab is deployed only when a selected test needs it. If it is already running it is
 reused and left running. At the end the harness prints a **measurements** section and
@@ -164,6 +170,8 @@ Full run on an Apple Silicon Mac (Docker Desktop, 8 CPUs, 8 GB): **28 passed, 1 
 
 **T3: recovery after a failure** (tc1 → tc2 probe every 10 ms)
 
+![T3: traffic interruption per failure type](docs/t3-recovery.png)
+
 | Failure | Link | Outage, median (min–max) | Both paths back after repair |
 |---|---|---|---|
 | link down | spine1–leaf2 (SR Linux ↔ SR Linux) | 90 ms (80–130) | 43.9 s |
@@ -186,6 +194,8 @@ What these numbers show:
   up as XPASS if a future version fixes it.
 
 **T4: scheduler comparison** (A: 375 MB with a 45 s deadline; B: minimum 20 Mbit/s; p1 drops at t = 20 s)
+
+![T4: per-user rate over time, static vs deadline-aware](docs/t4-scheduler.png)
 
 | p1 drops to | Scheduler | A finishes | Deadline | B delivered | B lowest rate | Reaction |
 |---|---|---|---|---|---|---|
