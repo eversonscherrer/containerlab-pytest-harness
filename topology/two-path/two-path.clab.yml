@@ -1,0 +1,93 @@
+# Two paths, two users, one capacity drop (T4).
+#
+#   userA ─┐            ┌── p1 ──┐
+#          ├── edge1 ───┤        ├─── edge2 ── dst
+#   userB ─┘            └── p2 ──┘
+#
+# Every node is plain Linux (netshoot): the kernel forwards at line rate, so the only
+# bottleneck is the one we create with tc on the path routers (p1/p2 egress to edge2).
+# There is no routing protocol: the scheduler under test IS the control plane. It picks
+# each user's path with source-based policy routing on edge1 (tables 101 and 102) and can
+# rate-limit a user at its own host.
+#
+# Addressing
+#   userA 192.168.1.10   userB 192.168.2.10   dst 192.168.3.10 (iperf3 on 5201 for A, 5202 for B)
+#   edge1-p1 10.1.1.0/31  edge1-p2 10.1.2.0/31  p1-edge2 10.2.1.0/31  p2-edge2 10.2.2.0/31
+name: harness-2p
+
+topology:
+  defaults:
+    kind: linux
+    image: nicolaka/netshoot:latest
+    sysctls:
+      net.ipv4.ip_forward: 1
+      net.ipv4.conf.all.rp_filter: 0
+      net.ipv4.conf.default.rp_filter: 0
+
+  nodes:
+    userA:
+      exec:
+        - ip link set eth1 mtu 1500
+        - ip addr add 192.168.1.10/24 dev eth1
+        - ip route add 192.168.0.0/16 via 192.168.1.1
+    userB:
+      exec:
+        - ip link set eth1 mtu 1500
+        - ip addr add 192.168.2.10/24 dev eth1
+        - ip route add 192.168.0.0/16 via 192.168.2.1
+    edge1:
+      exec:
+        - sh -c 'for i in 1 2 3 4; do ip link set eth$i mtu 1500; done'
+        - ip addr add 192.168.1.1/24 dev eth1
+        - ip addr add 192.168.2.1/24 dev eth2
+        - ip addr add 10.1.1.0/31 dev eth3
+        - ip addr add 10.1.2.0/31 dev eth4
+        - ip route add 192.168.3.0/24 via 10.1.1.1
+        # per-user path selection: A -> table 101, B -> table 102 (initially A on p1, B on p2)
+        - ip route add 192.168.3.0/24 via 10.1.1.1 table 101
+        - ip route add 192.168.3.0/24 via 10.1.2.1 table 102
+        - ip rule add from 192.168.1.0/24 lookup 101 pref 100
+        - ip rule add from 192.168.2.0/24 lookup 102 pref 101
+    p1:
+      exec:
+        - ip link set eth1 mtu 1500
+        - ip link set eth2 mtu 1500
+        - ip addr add 10.1.1.1/31 dev eth1
+        - ip addr add 10.2.1.0/31 dev eth2
+        - ip route add 192.168.0.0/16 via 10.1.1.0
+        - ip route add 192.168.3.0/24 via 10.2.1.1
+        # path capacity: 100 Mbit/s towards edge2 (the harness changes this during the test)
+        - tc qdisc replace dev eth2 root tbf rate 100mbit burst 128kb latency 50ms
+    p2:
+      exec:
+        - ip link set eth1 mtu 1500
+        - ip link set eth2 mtu 1500
+        - ip addr add 10.1.2.1/31 dev eth1
+        - ip addr add 10.2.2.0/31 dev eth2
+        - ip route add 192.168.0.0/16 via 10.1.2.0
+        - ip route add 192.168.3.0/24 via 10.2.2.1
+        - tc qdisc replace dev eth2 root tbf rate 100mbit burst 128kb latency 50ms
+    edge2:
+      exec:
+        - sh -c 'for i in 1 2 3; do ip link set eth$i mtu 1500; done'
+        - ip addr add 10.2.1.1/31 dev eth1
+        - ip addr add 10.2.2.1/31 dev eth2
+        - ip addr add 192.168.3.1/24 dev eth3
+        # return traffic (ACKs only) goes back over p1; it is never shaped
+        - ip route add 192.168.0.0/22 via 10.2.1.0
+    dst:
+      exec:
+        - ip link set eth1 mtu 1500
+        - ip addr add 192.168.3.10/24 dev eth1
+        - ip route add 192.168.0.0/16 via 192.168.3.1
+        - iperf3 -s -p 5201 -D
+        - iperf3 -s -p 5202 -D
+
+  links:
+    - endpoints: ["userA:eth1", "edge1:eth1"]
+    - endpoints: ["userB:eth1", "edge1:eth2"]
+    - endpoints: ["edge1:eth3", "p1:eth1"]
+    - endpoints: ["edge1:eth4", "p2:eth1"]
+    - endpoints: ["p1:eth2", "edge2:eth1"]
+    - endpoints: ["p2:eth2", "edge2:eth2"]
+    - endpoints: ["edge2:eth3", "dst:eth1"]

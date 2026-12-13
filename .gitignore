@@ -1,0 +1,6 @@
+__pycache__/
+.pytest_cache/
+results/*.json
+topology/*/clab-*/
+*.bak
+.DS_Store

@@ -1,0 +1,110 @@
+# Leaf-spine lab used by the T3 pytest harness (copy of containerlab-leaf-spine, lab name harness-ls).
+#
+#                 border-leaf (AS 65000)
+#                /            \
+#   spine1 (SR Linux)      spine2 (FRR)        AS 65100 (both)
+#        |   \            /     |
+#        |     \        /       |
+#   leaf1 (SR Linux)     leaf2 (SR Linux)      AS 65101 / 65102
+#     |       \           /       |
+#  tc1        client (dual)      tc2
+#
+# Substitutions so it runs with free images on Apple Silicon Macs:
+#   "vendor B"  -> Nokia SR Linux   (ghcr.io/nokia/srlinux)
+#   "vendor A"  -> FRRouting        (original: Arista cEOS, requires an Arista account)
+#   border-leaf -> FRRouting        (original: VM-in-container via vrnetlab, requires KVM)
+name: harness-ls
+
+topology:
+  kinds:
+    nokia_srlinux:
+      # Pinned to 25.3.3: SR Linux 25.10 and 26.x crash on Docker Desktop/Mac (net_inst_mgr "File exists")
+      image: ghcr.io/nokia/srlinux:25.3.3
+      type: ixr-d2l
+    linux:
+      image: quay.io/frrouting/frr:10.2.1
+
+  nodes:
+    border-leaf:
+      kind: linux
+      binds:
+        - configs/daemons:/etc/frr/daemons
+        - configs/vtysh.conf:/etc/frr/vtysh.conf
+        - configs/border-leaf.frr.conf:/etc/frr/frr.conf
+      exec:
+        # MTU 1500: containerlab veths default to 9500, but SR Linux ip-mtu is 1500
+        - ip link set eth1 mtu 1500
+        - ip link set eth2 mtu 1500
+    spine1:
+      kind: nokia_srlinux
+      startup-config: configs/spine1.cli
+    spine2:
+      kind: linux
+      binds:
+        - configs/daemons:/etc/frr/daemons
+        - configs/vtysh.conf:/etc/frr/vtysh.conf
+        - configs/spine2.frr.conf:/etc/frr/frr.conf
+      exec:
+        # MTU 1500: containerlab veths default to 9500, but SR Linux ip-mtu is 1500
+        - ip link set eth1 mtu 1500
+        - ip link set eth2 mtu 1500
+        - ip link set eth3 mtu 1500
+    leaf1:
+      kind: nokia_srlinux
+      startup-config: configs/leaf1.cli
+    leaf2:
+      kind: nokia_srlinux
+      startup-config: configs/leaf2.cli
+
+    tc1:
+      kind: linux
+      image: nicolaka/netshoot:latest
+      exec:
+        # MTU 1500: containerlab veths default to 9500, but SR Linux ip-mtu is 1500
+        - ip link set eth1 mtu 1500
+        - ip addr add 192.168.11.10/24 dev eth1
+        # extra addresses: different src/dst pairs hash onto different ECMP paths (probe selection)
+        - sh -c 'for i in 11 12 13 14; do ip addr add 192.168.11.$i/24 dev eth1; done'
+        - ip route add 192.168.0.0/16 via 192.168.11.1
+        - ip route add 10.0.0.0/8 via 192.168.11.1
+        - iperf3 -s -D
+    tc2:
+      kind: linux
+      image: nicolaka/netshoot:latest
+      exec:
+        # MTU 1500: containerlab veths default to 9500, but SR Linux ip-mtu is 1500
+        - ip link set eth1 mtu 1500
+        - ip addr add 192.168.21.10/24 dev eth1
+        # extra addresses: different src/dst pairs hash onto different ECMP paths (probe selection)
+        - sh -c 'for i in 11 12 13 14; do ip addr add 192.168.21.$i/24 dev eth1; done'
+        - ip route add 192.168.0.0/16 via 192.168.21.1
+        - ip route add 10.0.0.0/8 via 192.168.21.1
+        - iperf3 -s -D
+    client:
+      kind: linux
+      image: nicolaka/netshoot:latest
+      exec:
+        # MTU 1500: containerlab veths default to 9500, but SR Linux ip-mtu is 1500
+        - ip link set eth1 mtu 1500
+        - ip link set eth2 mtu 1500
+        # dual-homed: one leg on each leaf
+        - ip addr add 192.168.12.10/24 dev eth1
+        - ip addr add 192.168.22.10/24 dev eth2
+        - ip route add 192.168.11.0/24 via 192.168.12.1
+        - ip route add 192.168.21.0/24 via 192.168.22.1
+        - ip route add 10.0.0.0/8 via 192.168.12.1
+
+  links:
+    # border-leaf -> spines
+    - endpoints: ["border-leaf:eth1", "spine1:e1-1"]
+    - endpoints: ["border-leaf:eth2", "spine2:eth1"]
+    # spines -> leafs
+    - endpoints: ["spine1:e1-2", "leaf1:e1-49"]
+    - endpoints: ["spine1:e1-3", "leaf2:e1-49"]
+    - endpoints: ["spine2:eth2", "leaf1:e1-50"]
+    - endpoints: ["spine2:eth3", "leaf2:e1-50"]
+    # leafs -> clients
+    - endpoints: ["leaf1:e1-1", "tc1:eth1"]
+    - endpoints: ["leaf1:e1-2", "client:eth1"]
+    - endpoints: ["leaf2:e1-2", "client:eth2"]
+    - endpoints: ["leaf2:e1-1", "tc2:eth1"]
